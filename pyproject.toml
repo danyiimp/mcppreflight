@@ -4,14 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcppreflight"
-version = "0.1.0"
-description = "Lint MCP tool schemas against OpenAI, Anthropic and xAI (Grok) rules and flag tool-poisoning patterns."
+version = "0.2.0"
+description = "Lint MCP tool schemas against OpenAI, Anthropic, xAI (Grok) and Gemini limits, including a client-side tool budget, and flag tool-poisoning patterns."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Dany M" }]
-keywords = ["mcp", "model-context-protocol", "lint", "json-schema", "llm", "grok", "openai", "anthropic", "security"]
+keywords = ["mcp", "model-context-protocol", "lint", "json-schema", "llm", "grok", "openai", "anthropic", "gemini", "security"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",

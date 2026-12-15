@@ -30,11 +30,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Clean file passes
+      - name: OpenAI strict file passes
         uses: ./
         with:
           file: tests/fixtures/good.json
+          providers: openai,anthropic
           openai-strict: "true"
+      - name: Portable file passes every provider
+        uses: ./
+        with:
+          file: tests/fixtures/portable.json
+          providers: openai,anthropic,xai,gemini
       - name: Bad file fails
         id: bad
         continue-on-error: true
@@ -51,3 +57,5 @@ jobs:
         uses: ./
         with:
           command: npx -y @modelcontextprotocol/server-everything
+          # Pinned so a third-party schema does not fail this job on a new profile.
+          providers: openai,anthropic,xai

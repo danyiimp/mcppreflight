@@ -9,7 +9,8 @@ FIX = HERE / "fixtures"
 
 
 def test_exit_codes(capsys):
-    assert main([str(FIX / "good.json")]) == 0
+    assert main([str(FIX / "good.json"), "--providers", "openai,anthropic", "--openai-strict"]) == 0
+    assert main([str(FIX / "good.json")]) == 1  # xAI and Gemini reject pieces of the OpenAI-strict shape
     assert main([str(FIX / "bad.json")]) == 1
     assert main([str(FIX / "bad.json"), "--fail-on", "never"]) == 0
     assert main(["/does/not/exist.json"]) == 2
@@ -33,7 +34,7 @@ def test_sarif_and_github_output(capsys):
 
 
 def test_text_hides_info_by_default(capsys):
-    main([str(FIX / "good.json")])
+    main([str(FIX / "good.json"), "--providers", "openai,anthropic", "--openai-strict"])
     assert "0 error(s)" in capsys.readouterr().out
 
 
@@ -53,5 +54,24 @@ def test_stdio_bad_command(capsys):
 
 
 def test_json_reports_token_estimate(capsys):
-    main([str(FIX / "good.json"), "--format", "json"])
+    main([str(FIX / "good.json"), "--format", "json", "--providers", "openai"])
     assert json.loads(capsys.readouterr().out)["estimated_tokens"] > 0
+
+
+def test_include_unverified_flag(capsys):
+    path = str(FIX / "issues" / "openclaw-32080.json")
+    main([path, "--providers", "xai", "--format", "json"])
+    quiet = json.loads(capsys.readouterr().out)
+    assert not any(f["rule"] == "xai/unverified-keyword" for f in quiet["findings"])
+    main([path, "--providers", "xai", "--include-unverified", "--format", "json"])
+    loud = json.loads(capsys.readouterr().out)
+    assert any(f["rule"] == "xai/unverified-keyword" for f in loud["findings"])
+
+
+def test_config_placeholder_is_an_error(tmp_path, capsys):
+    path = tmp_path / "mcp.json"
+    path.write_text(json.dumps({"mcpServers": {"a": {"command": "nope", "args": ["${input:token}"]}}}))
+    code = main(["--config", str(path), "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert code == 2
+    assert data["findings"][0]["rule"] == "client/unresolved-input"

@@ -1,5 +1,5 @@
 name: mcppreflight
-description: Lint MCP tool schemas against OpenAI, Anthropic and xAI (Grok) rules and flag tool-poisoning patterns.
+description: Lint MCP tool schemas against OpenAI, Anthropic, xAI (Grok) and Gemini rules, and budget a client mcp.json.
 author: Dany M
 branding:
   icon: check-circle
@@ -10,13 +10,25 @@ inputs:
     required: false
     default: ""
   command:
-    description: Command that starts your MCP server over stdio, e.g. "node dist/index.js". Use either this or `file`.
+    description: Command that starts your MCP server over stdio, e.g. "node dist/index.js".
+    required: false
+    default: ""
+  config:
+    description: Path to a client MCP config (Claude Desktop, Cursor mcp.json, or VS Code mcp.json).
+    required: false
+    default: ""
+  url:
+    description: Streamable HTTP MCP endpoint. SSE is used when the server only speaks the old transport.
+    required: false
+    default: ""
+  header:
+    description: 'HTTP header "Name: value" for url. Separate several headers with newlines.'
     required: false
     default: ""
   providers:
-    description: Comma list of openai, anthropic, xai (alias grok), or all.
+    description: Comma list of openai, anthropic, xai (alias grok), gemini (alias google), or all.
     required: false
-    default: openai,anthropic,xai
+    default: openai,anthropic,xai,gemini
   openai-strict:
     description: Also check OpenAI strict-mode rules ("true"/"false").
     required: false
@@ -33,6 +45,10 @@ inputs:
     description: Comma list of rule ids or groups to skip.
     required: false
     default: ""
+  include-unverified:
+    description: Also run rules a quoted report and the current provider docs disagree on ("true"/"false").
+    required: false
+    default: "false"
   timeout:
     description: Seconds to wait for a stdio server.
     required: false
@@ -55,22 +71,42 @@ runs:
       env:
         IN_FILE: ${{ inputs.file }}
         IN_COMMAND: ${{ inputs.command }}
+        IN_CONFIG: ${{ inputs.config }}
+        IN_URL: ${{ inputs.url }}
+        IN_HEADER: ${{ inputs.header }}
         IN_PROVIDERS: ${{ inputs.providers }}
         IN_STRICT: ${{ inputs.openai-strict }}
         IN_FAIL_ON: ${{ inputs.fail-on }}
         IN_MIN: ${{ inputs.min-severity }}
         IN_IGNORE: ${{ inputs.ignore }}
+        IN_UNVERIFIED: ${{ inputs.include-unverified }}
         IN_TIMEOUT: ${{ inputs.timeout }}
       run: |
         args=(--format github --providers "$IN_PROVIDERS" --fail-on "$IN_FAIL_ON" --min-severity "$IN_MIN" --timeout "$IN_TIMEOUT")
         [ -n "$IN_IGNORE" ] && args+=(--ignore "$IN_IGNORE")
         [ "$IN_STRICT" = "true" ] && args+=(--openai-strict)
+        [ "$IN_UNVERIFIED" = "true" ] && args+=(--include-unverified)
+        if [ -n "$IN_HEADER" ]; then
+          while IFS= read -r line; do
+            [ -n "$line" ] && args+=(--header "$line")
+          done <<< "$IN_HEADER"
+        fi
+        n=0
+        [ -n "$IN_COMMAND" ] && n=$((n + 1))
+        [ -n "$IN_FILE" ] && n=$((n + 1))
+        [ -n "$IN_CONFIG" ] && n=$((n + 1))
+        [ -n "$IN_URL" ] && n=$((n + 1))
+        if [ "$n" -ne 1 ]; then
+          echo "::error::set exactly one of file, command, config, or url"; exit 2
+        fi
         if [ -n "$IN_COMMAND" ]; then
           # word-split the command on purpose, like a shell would
           read -r -a cmd <<< "$IN_COMMAND"
           mcppreflight "${args[@]}" -- "${cmd[@]}"
-        elif [ -n "$IN_FILE" ]; then
-          mcppreflight "${args[@]}" "$IN_FILE"
+        elif [ -n "$IN_CONFIG" ]; then
+          mcppreflight "${args[@]}" --config "$IN_CONFIG"
+        elif [ -n "$IN_URL" ]; then
+          mcppreflight "${args[@]}" --url "$IN_URL"
         else
-          echo "::error::set either 'file' or 'command'"; exit 2
+          mcppreflight "${args[@]}" "$IN_FILE"
         fi

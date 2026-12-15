@@ -1,0 +1,18 @@
+{
+  "issue": "https://github.com/vercel/ai/issues/14678",
+  "quoted_error": "[xAI] Invalid request content: Schema validation failed: [standard_violation] /properties/properties/additionalProperties: property schema 'false' is not supported",
+  "tools": [
+    {
+      "name": "get_weather",
+      "description": "Get the weather for a city.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location": {"type": "string"}
+        },
+        "required": ["location"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -14,9 +14,15 @@ def rules(findings, tool=None):
     return {f.rule for f in findings if tool is None or f.tool == tool}
 
 
-def test_good_schema_is_clean_even_in_openai_strict():
+def test_portable_fixture_is_clean_for_every_default_provider():
+    tools = load_tools((FIX / "portable.json").read_text())
+    assert lint(tools) == []
+
+
+def test_good_schema_is_clean_for_openai_strict_and_anthropic():
     tools = load_tools((FIX / "good.json").read_text())
-    assert lint(tools, ("openai", "anthropic", "xai"), openai_strict=True) == []
+    findings = lint(tools, ("openai", "anthropic"), openai_strict=True)
+    assert findings == []
 
 
 def test_bad_fixture_catches_expected_rules():
@@ -68,6 +74,22 @@ def test_openai_strict_rules():
         "openai/strict-all-required",
         "openai/strict-unsupported-keyword",
     } <= r
+
+
+def test_openai_allows_object_root_with_anyof():
+    # bastani-inc/atomic#8041. OpenAI accepts this; v0.1.0 reported openai/root-combinator.
+    # The structured-outputs guide rejects a root that IS anyOf, which is the bare schema below.
+    schema = {
+        "type": "object",
+        "properties": {"url": {"type": "string"}, "scenario_name": {"type": "string"}},
+        "anyOf": [{"required": ["url"]}, {"required": ["scenario_name"]}],
+    }
+    tools = load_tools(
+        json.dumps([{"name": "create_monitor", "description": "Create a monitor.", "inputSchema": schema}])
+    )
+    assert "openai/root-combinator" not in rules(lint(tools, ("openai",), openai_strict=True))
+    bare = load_tools(json.dumps([{"name": "t", "description": "d", "inputSchema": {"anyOf": [{"type": "object"}]}}]))
+    assert "openai/root-combinator" in rules(lint(bare, ("openai",)))
 
 
 def test_openai_tool_count_limit():
@@ -157,7 +179,7 @@ def test_loader_errors():
 
 
 def test_providers_aliases():
-    assert resolve_providers(["grok", "claude"]) == ["xai", "anthropic"]
-    assert resolve_providers(["all"]) == ["openai", "anthropic", "xai"]
+    assert resolve_providers(["grok", "claude", "google"]) == ["xai", "anthropic", "gemini"]
+    assert resolve_providers(["all"]) == ["openai", "anthropic", "xai", "gemini"]
     with pytest.raises(ValueError):
         resolve_providers(["gemini2"])

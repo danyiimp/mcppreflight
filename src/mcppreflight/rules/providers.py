@@ -10,17 +10,27 @@ import re
 
 from ..model import Finding, Tool
 from ..walk import is_object, types_of, walk
+from .gemini import check_gemini
 
 OPENAI_FC = "https://platform.openai.com/docs/guides/function-calling"
 OPENAI_SO = "https://platform.openai.com/docs/guides/structured-outputs#supported-schemas"
 ANTHROPIC = "https://docs.claude.com/en/docs/agents-and-tools/tool-use/implement-tool-use"
 XAI_SO = "https://docs.x.ai/docs/guides/structured-outputs"
+XAI_FC = "https://docs.x.ai/docs/guides/function-calling"
+# Quoted tool-calling failures implemented below:
+#   https://github.com/anomalyco/opencode/issues/23704
+#   https://github.com/vercel/ai/issues/14678
+#   https://github.com/openclaw/openclaw/pull/32080
+#   https://github.com/bastani-inc/atomic/issues/8041
 
 CHECKED = {"openai": "2026-12-15", "anthropic": "2026-12-15", "xai": "2026-12-15"}
 
 _OPENAI_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _ANTHROPIC_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 OPENAI_MAX_TOOLS = 128
+# Function calling guide, checked 2026-12-15: "A request can include up to a
+# maximum of 1,000 tools. Requests over the limit are rejected with a 400 error."
+XAI_MAX_TOOLS = 1000
 OPENAI_STRICT_MAX_DEPTH = 10
 _OPENAI_STRICT_UNSUPPORTED = ("allOf", "not", "if", "then", "else", "dependentRequired", "dependentSchemas")
 _COMBINATORS = ("anyOf", "oneOf", "allOf", "not", "enum")
@@ -57,8 +67,23 @@ _XAI_NOT_ENFORCED = (
 
 
 def _root_combinator(tool: Tool, label: str, provider: str, docs: str) -> list[Finding]:
+    """Flag a root that *is* a combinator, not an object that also has one.
+
+    OpenAI structured outputs: "Root objects must not be ``anyOf`` and must be
+    an object." The rejected examples are a root whose schema is the union
+    itself (``{"anyOf": [...]}``), which is what ``z.discriminatedUnion`` emits.
+    https://platform.openai.com/docs/guides/structured-outputs#supported-schemas
+
+    A root that is ``type: object`` and also carries ``anyOf``/``oneOf`` is a
+    different shape. OpenAI accepts it. v0.1.0 flagged that shape
+    (``openai/root-combinator``) on the Better Stack ``create_monitor`` tool in
+    bastani-inc/atomic#8041; that was a false positive. xAI rejects that same
+    shape for a different reason (see ``xai/root-union-branch``).
+    """
     s = tool.schema
     if not isinstance(s, dict):
+        return []
+    if "object" in types_of(s):
         return []
     bad = [k for k in _COMBINATORS if k in s]
     if bad:
@@ -75,7 +100,7 @@ def _root_combinator(tool: Tool, label: str, provider: str, docs: str) -> list[F
     return []
 
 
-def check_openai(tools: list[Tool], strict: bool = False) -> list[Finding]:
+def check_openai(tools: list[Tool], strict: bool = False, include_unverified: bool = False) -> list[Finding]:
     out: list[Finding] = []
     if len(tools) > OPENAI_MAX_TOOLS:
         out.append(
@@ -169,7 +194,7 @@ def _openai_strict(schema: dict, label: str) -> list[Finding]:
     return out
 
 
-def check_anthropic(tools: list[Tool], strict: bool = False) -> list[Finding]:
+def check_anthropic(tools: list[Tool], strict: bool = False, include_unverified: bool = False) -> list[Finding]:
     out: list[Finding] = []
     for i, tool in enumerate(tools):
         label = tool.name or f"<tool #{i}>"
@@ -225,8 +250,51 @@ def check_pattern(pattern: str) -> tuple[str, str] | None:
     return None
 
 
-def check_xai(tools: list[Tool], strict: bool = False) -> list[Finding]:
+# openclaw/openclaw#32080 blamed these for a generic HTTP 502 ("Invalid arguments
+# passed to the model") and cited a structured-outputs page that, on 2026-12-15,
+# says the opposite: minLength/maxLength/minItems/maxItems are enforced, and
+# minContains/maxContains are accepted but not enforced (see _XAI_NOT_ENFORCED).
+# The 502 quote does not name a keyword. Off unless include_unverified=True.
+_XAI_UNVERIFIED = ("minLength", "maxLength", "minItems", "maxItems", "minContains", "maxContains")
+_XAI_UNVERIFIED_DOCS = {
+    "minLength": "enforced",
+    "maxLength": "enforced",
+    "minItems": "enforced",
+    "maxItems": "enforced",
+    "minContains": "accepted but not enforced",
+    "maxContains": "accepted but not enforced",
+}
+
+
+def _xai_branch_is_object(branch: object) -> bool:
+    """True when a root anyOf/oneOf branch is an object xAI can compile.
+
+    Function calling guide: a root anyOf/oneOf works when every branch is itself
+    an object. atomic#8041: branches that only carry ``required`` (no ``type``)
+    are rejected even when the parent is ``type: object``, because xAI does not
+    inherit that type. Adding ``"type": "object"`` to each branch is accepted.
+    A ``$ref`` branch is not flagged; the issue's own fix leaves refs alone.
+    """
+    if not isinstance(branch, dict):
+        return False
+    if any(isinstance(branch.get(k), str) for k in ("$ref", "ref")):
+        return True
+    return branch.get("type") == "object"
+
+
+def check_xai(tools: list[Tool], strict: bool = False, include_unverified: bool = False) -> list[Finding]:
     out: list[Finding] = []
+    if len(tools) > XAI_MAX_TOOLS:
+        out.append(
+            Finding(
+                "xai/too-many-tools",
+                "error",
+                "(all tools)",
+                f"{len(tools)} tools; xAI accepts at most {XAI_MAX_TOOLS} per request (HTTP 400 over the limit)",
+                provider="xai",
+                docs=XAI_FC,
+            )
+        )
     for i, tool in enumerate(tools):
         label = tool.name or f"<tool #{i}>"
         s = tool.schema
@@ -244,6 +312,31 @@ def check_xai(tools: list[Tool], strict: bool = False) -> list[Finding]:
                     docs=XAI_SO,
                 )
             )
+        # Root anyOf/oneOf with a non-object branch. Quoted (atomic#8041, grok-4.7):
+        #   400 "Failed to start sampling: [invalid_client_tool_schema] ... tool
+        #   parameter root must be an object type (root schema is an anyOf/oneOf
+        #   union with a non-object branch)"
+        # Also the function-calling guide: a union with a non-object branch is a 400.
+        for key in ("anyOf", "oneOf"):
+            branches = s.get(key)
+            if not isinstance(branches, list):
+                continue
+            for bi, branch in enumerate(branches):
+                if _xai_branch_is_object(branch):
+                    continue
+                out.append(
+                    Finding(
+                        "xai/root-union-branch",
+                        "error",
+                        label,
+                        f"root {key} branch {bi} is not type object; xAI returns HTTP 400 "
+                        "[invalid_client_tool_schema] tool parameter root must be an object type "
+                        "(root schema is an anyOf/oneOf union with a non-object branch)",
+                        path=f"/{key}/{bi}",
+                        provider="xai",
+                        docs=XAI_FC,
+                    )
+                )
         for node in walk(s):
             n = node.schema
             if n is False and node.parent_key == "properties":
@@ -273,6 +366,29 @@ def check_xai(tools: list[Tool], strict: bool = False) -> list[Finding]:
                             docs=XAI_SO,
                         )
                     )
+            # Quoted tool-calling 400 (opencode#23704 and vercel/ai#14678):
+            #   [xAI] Invalid request content: Schema validation failed:
+            #   [standard_violation] /properties/properties/additionalProperties:
+            #   property schema 'false' is not supported
+            # The structured-outputs page (checked 2026-12-15) also rejects a
+            # property schema of `false`, lists `additionalProperties` as an
+            # enforced keyword, and uses `additionalProperties: false` in its
+            # json_schema examples. Those examples disagree with the quoted tool
+            # error. This follows the quoted tool-calling failure. Ignore
+            # xai/additional-properties-false if the endpoint you call accepts it.
+            if n.get("additionalProperties") is False:
+                out.append(
+                    Finding(
+                        "xai/additional-properties-false",
+                        "error",
+                        label,
+                        "additionalProperties false is rejected on xAI tool calls (HTTP 400): "
+                        "[standard_violation] property schema 'false' is not supported",
+                        path=f"{node.path}/additionalProperties",
+                        provider="xai",
+                        docs=XAI_SO,
+                    )
+                )
             if isinstance(n.get("items"), list):
                 out.append(
                     Finding(
@@ -339,11 +455,30 @@ def check_xai(tools: list[Tool], strict: bool = False) -> list[Finding]:
                             docs=XAI_SO,
                         )
                     )
+            if include_unverified:
+                for key in _XAI_UNVERIFIED:
+                    if key in n:
+                        how = _XAI_UNVERIFIED_DOCS[key]
+                        out.append(
+                            Finding(
+                                "xai/unverified-keyword",
+                                "warning",
+                                label,
+                                f"{key!r} is unverified: openclaw/openclaw#32080 blamed a generic HTTP 502 "
+                                "('Invalid arguments passed to the model') on it, but the structured-outputs "
+                                f"page checked 2026-12-15 lists it as {how}. Off unless --include-unverified.",
+                                path=f"{node.path}/{key}",
+                                provider="xai",
+                                docs=XAI_SO,
+                            )
+                        )
     return out
 
 
-PROVIDERS = {"openai": check_openai, "anthropic": check_anthropic, "xai": check_xai}
+PROVIDERS = {"openai": check_openai, "anthropic": check_anthropic, "xai": check_xai, "gemini": check_gemini}
 
 
-def check_provider(name: str, tools: list[Tool], strict: bool = False) -> list[Finding]:
-    return PROVIDERS[name](tools, strict=strict)
+def check_provider(
+    name: str, tools: list[Tool], strict: bool = False, include_unverified: bool = False
+) -> list[Finding]:
+    return PROVIDERS[name](tools, strict=strict, include_unverified=include_unverified)

@@ -1,0 +1,21 @@
+{
+  "issue": "https://github.com/bastani-inc/atomic/issues/8041",
+  "quoted_error": "xai API error (400): 400 \"Failed to start sampling: [invalid_client_tool_schema] mcp__betterstack__create_monitor: tool parameter root must be an object type (root schema is an anyOf/oneOf union with a non-object branch)\"",
+  "tools": [
+    {
+      "name": "create_monitor",
+      "description": "Create a Better Stack monitor.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {"type": "string"},
+          "scenario_name": {"type": "string"}
+        },
+        "anyOf": [
+          {"required": ["url"]},
+          {"required": ["scenario_name"]}
+        ]
+      }
+    }
+  ]
+}
