@@ -22,7 +22,7 @@ inputs:
     required: false
     default: ""
   header:
-    description: HTTP header "Name: value" for `url`. Separate several headers with newlines.
+    description: 'HTTP header "Name: value" for url. Separate several headers with newlines.'
     required: false
     default: ""
   providers:
