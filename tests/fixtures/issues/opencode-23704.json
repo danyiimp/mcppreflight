@@ -1,0 +1,22 @@
+{
+  "issue": "https://github.com/anomalyco/opencode/issues/23704",
+  "quoted_error": "[xAI] Invalid request content: Schema validation failed: [standard_violation] /properties/properties/additionalProperties: property schema 'false' is not supported",
+  "tools": [
+    {
+      "name": "search",
+      "description": "Search records.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": "object",
+            "properties": {"q": {"type": "string"}},
+            "additionalProperties": false
+          }
+        },
+        "required": ["filter"],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

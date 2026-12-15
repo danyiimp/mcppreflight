@@ -19,12 +19,38 @@ def estimate_tokens(raw_tools: list[dict]) -> int:
     return len(json.dumps(raw_tools, ensure_ascii=False)) // 4
 
 
+def render_budget_text(budget) -> str:
+    """Plain-text tool budget. ``budget`` is a :class:`mcppreflight.budget.BudgetReport`."""
+    lines = ["tool budget:"]
+    if not budget.servers:
+        lines.append("  (no servers loaded)")
+    for server in budget.servers:
+        lines.append(f"  {server.name}: {server.tools} tool(s), ~{server.estimated_tokens:,} tokens")
+    lines.append(f"  combined: {budget.tools} tool(s), ~{budget.estimated_tokens:,} tokens")
+    for lim in budget.limits:
+        if lim.max_tools is None:
+            lines.append(f"  {lim.provider}: no documented hard tool cap")
+        elif lim.over_by:
+            trim = ", ".join(lim.trim) if lim.trim else "(see findings)"
+            lines.append(f"  {lim.provider}: {lim.tools}/{lim.max_tools} tools, over by {lim.over_by}; trim: {trim}")
+        else:
+            lines.append(f"  {lim.provider}: {lim.tools}/{lim.max_tools} tools, within limit")
+    return "\n".join(lines)
+
+
 def render_text(
-    findings: list[Finding], n_tools: int, source: str, min_severity: str = "warning", tokens: int | None = None
+    findings: list[Finding],
+    n_tools: int,
+    source: str,
+    min_severity: str = "warning",
+    tokens: int | None = None,
+    budget=None,
 ) -> str:
     shown = [f for f in findings if severity_rank(f.severity) >= severity_rank(min_severity)]
     size = f", ~{tokens:,} tokens of definitions" if tokens is not None else ""
     lines = [f"mcppreflight {__version__}: {n_tools} tool(s) from {source}{size}"]
+    if budget is not None:
+        lines.append(render_budget_text(budget))
     current = None
     for f in sorted(shown, key=lambda f: (f.tool, -severity_rank(f.severity), f.rule)):
         if f.tool != current:
@@ -40,21 +66,20 @@ def render_text(
     return "\n".join(lines)
 
 
-def render_json(findings: list[Finding], n_tools: int, source: str, tokens: int | None = None) -> str:
+def render_json(findings: list[Finding], n_tools: int, source: str, tokens: int | None = None, budget=None) -> str:
     c = Counter(f.severity for f in findings)
-    return json.dumps(
-        {
-            "tool": "mcppreflight",
-            "version": __version__,
-            "source": source,
-            "tools": n_tools,
-            "estimated_tokens": tokens,
-            "summary": {s: c[s] for s in ("error", "warning", "info")},
-            "findings": [f.to_dict() for f in findings],
-        },
-        indent=2,
-        ensure_ascii=False,
-    )
+    payload = {
+        "tool": "mcppreflight",
+        "version": __version__,
+        "source": source,
+        "tools": n_tools,
+        "estimated_tokens": tokens,
+        "summary": {s: c[s] for s in ("error", "warning", "info")},
+        "findings": [f.to_dict() for f in findings],
+    }
+    if budget is not None:
+        payload["budget"] = budget.to_dict()
+    return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
 def _esc(s: str) -> str:

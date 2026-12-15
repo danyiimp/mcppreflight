@@ -30,3 +30,4 @@ class Tool:
     schema: object  # usually a dict; anything else is reported by the linter
     raw: dict = field(default_factory=dict)
     has_schema: bool = True
+    origin: str = ""  # client config server name, when the tool was loaded from one

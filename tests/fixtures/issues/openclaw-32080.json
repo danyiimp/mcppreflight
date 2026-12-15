@@ -1,0 +1,33 @@
+{
+  "issue": "https://github.com/openclaw/openclaw/pull/32080",
+  "quoted_error": "Invalid arguments passed to the model / HTTP 502. The report attributes this to minLength, maxLength, minItems, maxItems, minContains, and maxContains. That page, checked 2026-12-15, lists the first four as enforced and minContains/maxContains as accepted but not enforced.",
+  "tools": [
+    {
+      "name": "sessions_spawn",
+      "description": "Spawn a session with attachments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "attachments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "tags": {
+                  "type": "array",
+                  "contains": {"type": "string"},
+                  "minContains": 1,
+                  "maxContains": 3,
+                  "items": {"type": "string"}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
