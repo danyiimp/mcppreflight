@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -q -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -q
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clean file passes
+        uses: ./
+        with:
+          file: tests/fixtures/good.json
+          openai-strict: "true"
+      - name: Bad file fails
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          file: tests/fixtures/bad.json
+      - name: Expect failure on bad file
+        if: steps.bad.outcome != 'failure'
+        run: exit 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Real server over stdio (reference "everything" server)
+        uses: ./
+        with:
+          command: npx -y @modelcontextprotocol/server-everything

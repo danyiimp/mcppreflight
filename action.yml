@@ -1,0 +1,76 @@
+name: mcppreflight
+description: Lint MCP tool schemas against OpenAI, Anthropic and xAI (Grok) rules and flag tool-poisoning patterns.
+author: Dany M
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  file:
+    description: Path to a tools JSON file (tools/list response, {"tools":[...]} or a list). Use either this or `command`.
+    required: false
+    default: ""
+  command:
+    description: Command that starts your MCP server over stdio, e.g. "node dist/index.js". Use either this or `file`.
+    required: false
+    default: ""
+  providers:
+    description: Comma list of openai, anthropic, xai (alias grok), or all.
+    required: false
+    default: openai,anthropic,xai
+  openai-strict:
+    description: Also check OpenAI strict-mode rules ("true"/"false").
+    required: false
+    default: "false"
+  fail-on:
+    description: Fail the step on findings at or above this level (info, warning, error, never).
+    required: false
+    default: error
+  min-severity:
+    description: Lowest level shown as an annotation (info, warning, error).
+    required: false
+    default: warning
+  ignore:
+    description: Comma list of rule ids or groups to skip.
+    required: false
+    default: ""
+  timeout:
+    description: Seconds to wait for a stdio server.
+    required: false
+    default: "60"
+  python-version:
+    description: Python used to run mcppreflight.
+    required: false
+    default: "3.12"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install mcppreflight
+      shell: bash
+      run: python -m pip install --disable-pip-version-check -q "$GITHUB_ACTION_PATH"
+    - name: Run mcppreflight
+      shell: bash
+      env:
+        IN_FILE: ${{ inputs.file }}
+        IN_COMMAND: ${{ inputs.command }}
+        IN_PROVIDERS: ${{ inputs.providers }}
+        IN_STRICT: ${{ inputs.openai-strict }}
+        IN_FAIL_ON: ${{ inputs.fail-on }}
+        IN_MIN: ${{ inputs.min-severity }}
+        IN_IGNORE: ${{ inputs.ignore }}
+        IN_TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        args=(--format github --providers "$IN_PROVIDERS" --fail-on "$IN_FAIL_ON" --min-severity "$IN_MIN" --timeout "$IN_TIMEOUT")
+        [ -n "$IN_IGNORE" ] && args+=(--ignore "$IN_IGNORE")
+        [ "$IN_STRICT" = "true" ] && args+=(--openai-strict)
+        if [ -n "$IN_COMMAND" ]; then
+          # word-split the command on purpose, like a shell would
+          read -r -a cmd <<< "$IN_COMMAND"
+          mcppreflight "${args[@]}" -- "${cmd[@]}"
+        elif [ -n "$IN_FILE" ]; then
+          mcppreflight "${args[@]}" "$IN_FILE"
+        else
+          echo "::error::set either 'file' or 'command'"; exit 2
+        fi

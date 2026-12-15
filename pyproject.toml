@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mcppreflight"
+version = "0.1.0"
+description = "Lint MCP tool schemas against OpenAI, Anthropic and xAI (Grok) rules and flag tool-poisoning patterns."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Dany M" }]
+keywords = ["mcp", "model-context-protocol", "lint", "json-schema", "llm", "grok", "openai", "anthropic", "security"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+mcppreflight = "mcppreflight.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/danyiimp/mcppreflight"
+Issues = "https://github.com/danyiimp/mcppreflight/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcppreflight"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
